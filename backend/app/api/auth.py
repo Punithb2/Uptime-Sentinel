@@ -1,20 +1,33 @@
+import os
+import re
 import time
 from collections import defaultdict
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, func
 
 from app.core.database import get_db
+from app.core.mailer import send_password_reset_email
 from app.core.security import (
     get_password_hash, 
     verify_password, 
-    create_access_token, 
+    create_access_token,
+    create_password_reset_token,
+    verify_password_reset_token,
+    is_password_fingerprint_valid,
     get_current_user, # Imported from core.security - single source of truth
     oauth2_scheme
 )
 from app.models.models import User, Service, Check, Incident
-from app.schemas.user import UserCreate, Token, UserResponse, UserUpdate
+from app.schemas.user import (
+    UserCreate,
+    Token,
+    UserResponse,
+    UserUpdate,
+    ForgotPasswordRequest,
+    ResetPasswordRequest,
+)
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -84,6 +97,77 @@ async def login(
         
     access_token = create_access_token(data={"sub": str(user.id)})
     return {"access_token": access_token, "token_type": "bearer"}
+
+def _resolve_frontend_url(request: Request) -> str:
+    """Returns a validated frontend base URL for password reset links."""
+    configured = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+    if configured:
+        return configured
+
+    origin = request.headers.get("origin", "").strip().rstrip("/")
+    if origin:
+        allowed_env = [o.strip().rstrip("/") for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
+        allowed = {
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:5174",
+            "http://localhost:4173",
+            "https://uptime-sentinel-six.vercel.app",
+            *allowed_env,
+        }
+        origin_regex = os.getenv("ALLOWED_ORIGINS_REGEX", r"https://uptime-sentinel.*\.vercel\.app")
+        if origin in allowed or re.fullmatch(origin_regex, origin):
+            return origin
+
+    return "https://uptime-sentinel-six.vercel.app"
+
+@router.post("/forgot-password")
+async def forgot_password(
+    payload: ForgotPasswordRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
+    """Issues a short-lived reset link if the account exists, without leaking account existence."""
+    enforce_auth_rate_limit(request, max_requests=5, window_seconds=60)
+
+    result = await db.execute(select(User).where(func.lower(User.email) == payload.email))
+    user = result.scalars().first()
+
+    if user:
+        token = create_password_reset_token(user.id, user.hashed_password)
+        reset_url = f"{_resolve_frontend_url(request)}/reset-password?token={token}"
+        background_tasks.add_task(send_password_reset_email, user.email, reset_url)
+
+    return {"message": "If an account with that email exists, a password reset link has been sent."}
+
+@router.post("/reset-password")
+async def reset_password(
+    payload: ResetPasswordRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Validates a single-use password reset token and updates the user's password."""
+    enforce_auth_rate_limit(request, max_requests=5, window_seconds=60)
+
+    invalid_exc = HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Invalid or expired password reset link. Please request a new one.",
+    )
+
+    parsed = verify_password_reset_token(payload.token)
+    if not parsed:
+        raise invalid_exc
+
+    user_id, pwd_fp = parsed
+    user = await db.get(User, user_id)
+    if not user or not is_password_fingerprint_valid(user.hashed_password, pwd_fp):
+        raise invalid_exc
+
+    user.hashed_password = await get_password_hash(payload.new_password)
+    await db.commit()
+
+    return {"message": "Password updated successfully. You can now sign in."}
 
 @router.get("/me", response_model=UserResponse)
 async def get_current_user_profile(current_user: User = Depends(get_current_user)):

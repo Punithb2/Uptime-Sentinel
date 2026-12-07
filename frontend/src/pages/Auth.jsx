@@ -5,21 +5,35 @@ import { Activity, Lock, Mail, ArrowRight } from 'lucide-react';
 import { api } from '../lib/api';
 
 export default function Auth() {
-  const [isLogin, setIsLogin] = useState(true);
+  const [mode, setMode] = useState('login'); // 'login' | 'register' | 'forgot'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [resetNotice, setResetNotice] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
+  const isLogin = mode === 'login';
+  const isForgot = mode === 'forgot';
+
+  const switchMode = (nextMode) => {
+    setMode(nextMode);
+    setError('');
+    setResetNotice('');
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setResetNotice('');
     setIsSubmitting(true);
 
     try {
-      if (isLogin) {
+      if (isForgot) {
+        const res = await api.post('/auth/forgot-password', { email });
+        setResetNotice(res.data.message);
+      } else if (isLogin) {
         const params = new URLSearchParams();
         params.append('username', email);
         params.append('password', password);
@@ -77,10 +91,18 @@ export default function Auth() {
         <div className="glass-panel py-8 px-6 sm:px-10 rounded-3xl shadow-2xl border border-white/10 backdrop-blur-2xl">
           <div className="mb-6 text-center">
             <h2 className="text-lg font-bold text-white">
-              {isLogin ? 'Sign in to your account' : 'Create your Sentinel account'}
+              {isForgot
+                ? 'Reset your password'
+                : isLogin
+                  ? 'Sign in to your account'
+                  : 'Create your Sentinel account'}
             </h2>
             <p className="text-xs text-slate-400 mt-1">
-              {isLogin ? 'Access your live monitoring dashboards' : 'Start monitoring your endpoints in seconds'}
+              {isForgot
+                ? "Enter your email and we'll send you a reset link"
+                : isLogin
+                  ? 'Access your live monitoring dashboards'
+                  : 'Start monitoring your endpoints in seconds'}
             </p>
           </div>
 
@@ -88,6 +110,15 @@ export default function Auth() {
             {error && (
               <div className="bg-rose-500/10 border border-rose-500/30 text-rose-300 p-3 rounded-xl text-xs text-center font-medium fade-enter">
                 {error}
+              </div>
+            )}
+
+            {resetNotice && (
+              <div className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 p-3 rounded-xl text-xs text-center font-medium fade-enter">
+                {resetNotice}
+                <p className="mt-1 text-[11px] text-emerald-200/80">
+                  Check your inbox (and Spam/Promotions) — the link expires in 15 minutes.
+                </p>
               </div>
             )}
             
@@ -108,22 +139,35 @@ export default function Auth() {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
-                Password
-              </label>
-              <div className="relative">
-                <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                <input
-                  type="password"
-                  required
-                  placeholder="••••••••"
-                  className="w-full bg-slate-900/90 border border-white/10 rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
+            {!isForgot && (
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Password
+                  </label>
+                  {isLogin && (
+                    <button
+                      type="button"
+                      onClick={() => switchMode('forgot')}
+                      className="text-xs font-semibold text-blue-400 hover:text-blue-300 transition"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                  <input
+                    type="password"
+                    required
+                    placeholder="••••••••"
+                    className="w-full bg-slate-900/90 border border-white/10 rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             <button
               type="submit"
@@ -131,7 +175,17 @@ export default function Auth() {
               className="w-full mt-2 flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 disabled:cursor-wait disabled:opacity-70 shadow-lg shadow-blue-500/25 transition-all duration-200"
             >
               {isSubmitting && <span className="h-4 w-4 rounded-full border-2 border-white/30 border-t-white animate-spin" />}
-              <span>{isSubmitting ? 'Authenticating…' : isLogin ? 'Sign in' : 'Create Account'}</span>
+              <span>
+                {isSubmitting
+                  ? isForgot
+                    ? 'Sending link…'
+                    : 'Authenticating…'
+                  : isForgot
+                    ? 'Send reset link'
+                    : isLogin
+                      ? 'Sign in'
+                      : 'Create Account'}
+              </span>
               {!isSubmitting && <ArrowRight className="h-4 w-4" />}
             </button>
           </form>
@@ -139,10 +193,14 @@ export default function Auth() {
           <div className="mt-6 pt-5 border-t border-white/5 text-center">
             <button
               type="button"
-              onClick={() => { setIsLogin(!isLogin); setError(''); }}
+              onClick={() => switchMode(isForgot ? 'login' : isLogin ? 'register' : 'login')}
               className="text-xs font-semibold text-blue-400 hover:text-blue-300 transition"
             >
-              {isLogin ? "Don't have an account? Create one" : 'Already have an account? Sign in'}
+              {isForgot
+                ? 'Back to Sign in'
+                : isLogin
+                  ? "Don't have an account? Create one"
+                  : 'Already have an account? Sign in'}
             </button>
           </div>
         </div>

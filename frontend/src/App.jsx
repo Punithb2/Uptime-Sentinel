@@ -9,6 +9,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 
 // 1. Lazy load all pages so they only download when the user clicks them
 const Auth = lazy(() => import('./pages/Auth'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Monitors = lazy(() => import('./pages/Monitors'));
 const MonitorDetails = lazy(() => import('./pages/MonitorDetails'));
@@ -57,6 +58,7 @@ export default function App() {
           <Suspense fallback={<RouteSkeleton />}>
             <Routes>
               <Route path="/" element={<Auth />} />
+              <Route path="/reset-password" element={<ResetPassword />} />
               <Route path="/status/:slug" element={<PublicStatus />} />
               
               <Route element={<ProtectedRoute><Layout /></ProtectedRoute>}>

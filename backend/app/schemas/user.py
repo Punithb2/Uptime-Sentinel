@@ -6,6 +6,12 @@ from app.core.url_validator import validate_safe_url
 
 EMAIL_REGEX = r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$"
 
+def _normalize_email(value: str) -> str:
+    clean = value.strip().lower()
+    if not re.match(EMAIL_REGEX, clean):
+        raise ValueError("Invalid email address format.")
+    return clean
+
 class UserCreate(BaseModel):
     email: str = Field(..., max_length=255)
     password: str = Field(..., min_length=6, max_length=72)
@@ -13,10 +19,19 @@ class UserCreate(BaseModel):
     @field_validator("email")
     @classmethod
     def validate_email_format(cls, v: str) -> str:
-        clean = v.strip().lower()
-        if not re.match(EMAIL_REGEX, clean):
-            raise ValueError("Invalid email address format.")
-        return clean
+        return _normalize_email(v)
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(..., max_length=255)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email_format(cls, v: str) -> str:
+        return _normalize_email(v)
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(..., min_length=10, max_length=2048)
+    new_password: str = Field(..., min_length=6, max_length=72)
 
 class Token(BaseModel):
     access_token: str
@@ -45,10 +60,7 @@ class UserUpdate(BaseModel):
     def validate_email_format(cls, v: Optional[str]) -> Optional[str]:
         if v is None:
             return None
-        clean = v.strip().lower()
-        if not re.match(EMAIL_REGEX, clean):
-            raise ValueError("Invalid email address format.")
-        return clean
+        return _normalize_email(v)
 
     @field_validator("webhook_url")
     @classmethod
